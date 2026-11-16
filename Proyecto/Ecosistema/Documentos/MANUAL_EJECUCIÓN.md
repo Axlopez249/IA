@@ -23,6 +23,22 @@ python train_policies.py --output checkpoints --epochs 10
 python main.py --neural --steps 100
 ```
 
+Para ejecutar una política neuronal guardada:
+
+```powershell
+python main.py --policy-file experiments\stage2\checkpoints\seed-4\best.json --steps 100
+python main.py --load best --steps 100
+python main.py --resume --steps 100
+```
+
+`--load best` utiliza `checkpoints/best.json` y desactiva la exploración.
+`--resume` carga `checkpoints/latest.json`. También se puede ejecutar una
+política guardada en modo visual:
+
+```powershell
+python main.py --visual --policy-file experiments\stage2\checkpoints\seed-4\best.json --steps 100
+```
+
 Para cumplir el protocolo mínimo de evaluación, entrena tres semillas:
 
 ```powershell
@@ -42,6 +58,28 @@ longitud y éxito, y genera
 El entrenamiento utiliza REINFORCE: cada episodio muestrea acciones de la
 política, calcula recompensas y actualiza la red usando los retornos
 descontados. No utiliza las acciones de `RuleBasedPolicy` como etiquetas.
+
+## Protocolo experimental de la Etapa 2
+
+Para regenerar el experimento principal con las cinco semillas requeridas:
+
+```powershell
+python run_experiments.py --output experiments\stage2 --epochs 10 --episodes 50 --steps-per-episode 50 --evaluation-episodes 10 --seeds 1 2 3 4 5
+```
+
+Este comando genera las métricas, checkpoints y gráficas del protocolo
+principal en `experiments/stage2/`.
+
+Para ejecutar el módulo adicional de sensibilidad de la tasa de aprendizaje
+para un equipo de tres integrantes:
+
+```powershell
+python run_sensitivity.py --output experiments\sensitivity --learning-rates 0.005 0.01 0.02 --epochs 10 --episodes 50 --steps-per-episode 50 --evaluation-episodes 10 --seeds 1 2 3
+```
+
+El estudio genera un subdirectorio por tasa, `sensitivity_summary.csv`,
+`sensitivity_comparison.png` y los metadatos del protocolo en
+`experiments/sensitivity/`.
 
 ## Documentacion metodologica de la Etapa 2
 
