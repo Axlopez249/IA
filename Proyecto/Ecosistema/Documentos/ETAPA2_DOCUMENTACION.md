@@ -1,4 +1,56 @@
 # Etapa 2 — Formulación, entrenamiento y evaluación
+## Fuentes de datos y parametrizacion de los animales
+
+El proyecto incluye dos fuentes de datos de referencia en la carpeta
+`Documentos/`:
+
+1. `Birds Global Avian Species Morphological and Ecological Traits.csv`, que
+   reune rasgos morfologicos y ecologicos de especies de aves.
+2. `AVONET Supplementary dataset 1.xlsx`, que contiene informacion
+   suplementaria asociada al conjunto AVONET.
+
+Estas fuentes se incorporan al proyecto para justificar biologicamente la
+seleccion de rasgos como la velocidad maxima y la esperanza de vida. No se
+pretende reproducir de forma exacta cada especie del dataset dentro del
+simulador. El objetivo es utilizar los rangos y diferencias observables como
+referencia para construir perfiles abstractos que puedan ser comparados bajo
+el mismo entorno experimental.
+
+La adaptacion se organiza en cinco perfiles controlados:
+
+| Perfil | Rol en el simulador | Interpretacion del rasgo |
+|---|---|---|
+| `H_FAST` | herbivoro rapido | mas acciones por turno y mayor gasto metabolico |
+| `H_NORMAL` | herbivoro balanceado | compromiso intermedio entre acciones y consumo |
+| `H_SLOW` | herbivoro resistente | menos acciones por turno y menor gasto metabolico |
+| `C_FAST` | carnivoro rapido | mas oportunidades de persecucion con mayor consumo |
+| `C_RESISTANT` | carnivoro resistente | menor frecuencia de accion y menor gasto metabolico |
+
+Esta transformacion no convierte automaticamente cada fila del dataset en un
+animal. Los valores de las fuentes se utilizan como referencia para definir y
+justificar los perfiles; el simulador trabaja con las categorias abstractas
+anteriores para mantener un experimento reproducible y evitar que diferencias
+no controladas entre especies oculten el efecto de la politica aprendida.
+
+En la implementacion actual, los perfiles estan representados por `Variation`
+en `agents/animal.py`. `main.py` asigna una variacion a cada individuo y
+`Animal.get_traits()` transforma esa variacion en el numero de acciones por
+turno y en el multiplicador metabolico. Por ello, el flujo real es:
+
+```text
+fuentes CSV/XLSX de referencia
+        -> seleccion y adaptacion conceptual de rasgos
+        -> perfiles Variation
+        -> Animal.get_traits()
+        -> acciones, metabolismo, energia y supervivencia
+```
+
+Los archivos no se cargan automaticamente durante la ejecucion de `main.py`.
+Esta aclaracion es importante: el proyecto documenta una adaptacion basada en
+fuentes de referencia, pero no afirma que exista un extractor automatico del
+dataset. Si posteriormente se incorpora un lector del CSV o del XLSX, debera
+conservarse la trazabilidad entre la fila original, la regla de transformacion
+y el perfil asignado.
 
 ## 1. Formulación del MDP
 
@@ -181,13 +233,49 @@ Observaciones para el informe:
 El repositorio contiene semillas configurables, checkpoints por semilla,
 pruebas automatizadas, el runner experimental y el estudio de sensibilidad.
 
-Declaración de uso de IA:
+### Declaracion uso de inteligencia artificial
 
-> Se utilizó un asistente de IA como apoyo para revisar la estructura del
-> código, proponer pruebas e implementar el runner del estudio de sensibilidad.
-> El equipo definió el MDP, las recompensas y
-> los hiperparámetros; ejecutó y verificó los experimentos, interpretó los
-> resultados y es responsable del contenido final.
+La asistencia se utilizo para revisar y discutir la arquitectura,
+organizar el flujo de datos, aclarar conceptos de aprendizaje por refuerzo,
+proponer casos de prueba, mejorar comentarios y redactar documentacion
+relacionada con la ejecucion y la etapa experimental.
+
+El apoyo se relaciono con los siguientes archivos y flujos del proyecto:
+
+- `agents/animal.py`: revision de la representacion del animal, sus acciones,
+  variaciones, metabolismo, edad y registro de la ultima accion;
+- `environment/world.py`: revision del ciclo `World.step()`, supervision,
+  reproduccion y actualizacion del estado del entorno;
+- `learning/rewards.py`: analisis y ajuste de `calculate_reward()` para
+  relacionar energia, supervivencia, caceria, nacimiento y descanso;
+- `learning/network.py`: explicacion y revision del gradiente de REINFORCE,
+  los retornos descontados y el enmascaramiento de acciones validas;
+- `learning/training.py`: organizacion del entrenamiento por especie,
+  evaluacion, checkpoints y resultados por semilla;
+- `train_policies.py`, `run_experiments.py` y `run_sensitivity.py`: apoyo en
+  los flujos de entrenamiento, comparacion de politicas, generacion de
+  metricas y estudio de sensibilidad;
+- `main.py`: separacion entre entrenar las politicas y ejecutar el mundo con
+  politicas guardadas;
+- `ETAPA2_DOCUMENTACION.md` y `MANUAL_EJECUCION.md`: organizacion del flujo,
+  explicacion del protocolo y documentacion de reproducibilidad.
+
+El flujo documentado y validado por el equipo es:
+
+```text
+configuracion y semilla
+        -> creacion del mundo
+        -> eleccion de accion por politica o supervisor
+        -> ejecucion de Animal.act() y World.step()
+        -> actualizacion de energia, edad, recursos y poblacion
+        -> calculate_reward() y metricas
+        -> entrenamiento, checkpoint o evaluacion
+```
+
+El equipo tomo las decisiones finales sobre el modelo del ecosistema, la
+formulacion del MDP, las acciones, la funcion de recompensa, la adaptacion de
+las fuentes de datos, los hiperparametros, el protocolo experimental y la
+interpretacion de los resultados. Los integrantes implementaron y revisaron los cambios, ejecutaron las pruebas y los experimentos.
 
 ## 8. Módulo adicional: análisis de sensibilidad
 
