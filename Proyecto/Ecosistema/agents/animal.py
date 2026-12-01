@@ -30,35 +30,45 @@ class Variation(Enum):
 # Metadatos basados en el dataset global de aves (AVONET / Global Avian Species)
 BIRD_METADATA = {
     Variation.H_FAST: {
+        "short_name": "Ducks",
         "common_name": "Lesser Brown Waterfowl",
         "archetype": "Waterfowl",
         "speed_kmh": 99,
         "lifespan_years": 17.1,
+        "color": (56,189,248),
     },
     Variation.H_SLOW: {
+        "short_name": "Parrots",
         "common_name": "Common Multicolor Parrot",
         "archetype": "Parrot",
         "speed_kmh": 58,
         "lifespan_years": 79.5,
+        "color": (250,204,21),
     },
     Variation.H_NORMAL: {
+        "short_name": "Songbirds",
         "common_name": "Western Blue Songbird",
         "archetype": "Songbird",
         "speed_kmh": 55,
         "lifespan_years": 9.7,
+        "color": (74,222,128),
     },
     Variation.C_FAST: {
+        "short_name": "Hawks",
         "common_name": "Western Grey Raptor",
         "archetype": "Raptor",
         "speed_kmh": 319,
         "lifespan_years": 11.7,
+        "color": (248,113,113),
     },
     Variation.C_RESISTANT: {
+        "short_name": "Owls",
         "common_name": "African Mottled Owl",
         "archetype": "Owl",
         "speed_kmh": 47,
         "lifespan_years": 24.9,
-    }
+        "color": (192,132,252),
+    },
 }
 
 @dataclass
@@ -157,6 +167,8 @@ class Animal:
                 dy = 0
         new_x, new_y = self.x + dx, self.y + dy
         if world.in_bounds(new_x, new_y):
+            if (new_x, new_y) != (self.x, self.y):
+                world.record_variation_stat(self.variation, "distance", 1)
             self.x, self.y = new_x, new_y
 
     def flee(self, world: "World") -> None:
@@ -173,6 +185,8 @@ class Animal:
             dx = 0
         new_x, new_y = self.x + dx, self.y + dy
         if world.in_bounds(new_x, new_y):
+            if (new_x, new_y) != (self.x, self.y):
+                world.record_variation_stat(self.variation, "distance", 1)
             self.x, self.y = new_x, new_y
 
     def eat(self, world: "World") -> None:
@@ -182,6 +196,7 @@ class Animal:
         food = world.food_at(self.x, self.y)
         if food is not None:
             self.energy += food.energy
+            world.record_variation_stat(self.variation, "food_taken", 1)
             if food in world.foods:
                 world.foods.remove(food)
 
@@ -193,6 +208,7 @@ class Animal:
                 prey.alive = False
                 self.energy += world.config.hunt_energy_gain
                 world.hunts += 1
+                world.record_variation_stat(self.variation, "food_taken", 1)
 
     def calculate_action_cost(self, action: Action, world: "World") -> float:
             _, metabolism = self.get_traits()

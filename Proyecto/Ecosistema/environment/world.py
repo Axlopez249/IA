@@ -14,6 +14,15 @@ if TYPE_CHECKING:
     from config import SimulationConfig
     from agents.animal import Animal
 
+FOOD_KINDS: tuple[str, ...] = (
+    "beetle",
+    "cricket",
+    "caterpillar",
+    "cockroach",
+    "seed",
+    "fruit",
+    "corn",
+)
 
 @dataclass
 class World:
@@ -29,6 +38,7 @@ class World:
     supervisors: dict[Species, "Supervisor"] = field(default_factory=dict)
     objectives: dict[Species, "Objective | None"] = field(default_factory=dict)
     last_actions: dict[str, Action] = field(default_factory=dict)
+    variation_stats: dict[str, dict[str, int]] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         # Crea el generador aleatorio usando la semilla de la configuracion.
@@ -219,6 +229,7 @@ class World:
                 )
                 self.animals.append(child)
                 self.births += 1
+                self.record_variation_stat(child.variation, "reproduced", 1)
                 used.update((first.identifier, partner.identifier))
                 
             self.reproduction_requests.clear()
@@ -229,4 +240,15 @@ class World:
             if self.rng.random() < self.config.food_regrowth_rate:
                 x, y = self.random_position()
                 if self.food_at(x, y) is None:
-                    self.add_food(Food(x, y, self.config.food_energy))
+                    self.add_food(Food(x, y, self.config.food_energy, kind=self.rng.choice(FOOD_KINDS)))
+
+    def record_variation_stat(
+            self,
+            variation: object,
+            metric: str,
+            amount: int = 1,
+    ) -> None:
+        key = (variation.value if hasattr(variation, "value") else str(variation or "unknown"))
+
+        bucket = self.variation_stats.setdefault(key, {"reproduced": 0, "food_taken": 0, "distance": 0},)
+        bucket[metric] = bucket.get(metric, 0) + amount

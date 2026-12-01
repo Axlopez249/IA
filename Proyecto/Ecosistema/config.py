@@ -7,8 +7,8 @@ from dataclasses import dataclass
 class SimulationConfig:
     width: int = 30
     height: int = 20
-    initial_herbivores: int = 50
-    initial_carnivores: int = 20
+    initial_herbivores: int = 60
+    initial_carnivores: int = 8
     initial_food: int = 45
     food_regrowth_rate: float = 0.08
     
@@ -18,7 +18,7 @@ class SimulationConfig:
     movement_cost: float = 1.0
     hunger_cost: float = 0.2
     food_energy: float = 10.0      # Ganancia por comer planta
-    hunt_energy_gain: float = 20.0 # Ganancia por cazar
+    hunt_energy_gain: float = 15.0 # Ganancia por cazar
     rest_recovery_rate: float = 2.5
     rest_energy_threshold: float = 18.0
     hunt_energy: float = 7.0
@@ -35,8 +35,8 @@ class SimulationConfig:
     perception_radius: int = 5
     min_herbivores: int = 10
     min_carnivores: int = 5
-    max_herbivores: int = 100
-    max_carnivores: int = 50
+    max_herbivores: int = 80
+    max_carnivores: int = 30
 	
     def __post_init__(self) -> None:
         if self.width <= 0 or self.height <= 0:
