@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import math
+from collections import deque
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -11,6 +12,7 @@ import pygame
 
 from agents.actions import Action
 from agents.animal import BIRD_METADATA, Variation
+from learning.rewards import calculate_reward
 from metrics.collector import VARIATION_KEYS, detailed_telemetry, snapshot
 
 if TYPE_CHECKING:
@@ -526,7 +528,7 @@ def run_pygame_simulation(
     map_h = world.config.height * tile
 
     win_w = max(1180, map_w + 460)
-    win_h = max(760, map_h + 275)
+    win_h = max(850, map_h + 365)
     screen = pygame.display.set_mode((win_w, win_h))
     clock = pygame.time.Clock()
 
@@ -537,6 +539,20 @@ def run_pygame_simulation(
 
     sprites = load_or_create_sprites(tile)
     habitat_bg = build_habitat_background(world.config.width, world.config.height, tile)
+    active_policies: dict[str, set[str]] = {}
+    for animal in world.animals:
+        policy = animal.policy
+        policy_name = type(policy).__name__
+        if policy_name == "NeuralPolicy":
+            policy_label_text = (
+                f"NeuralPolicy / REINFORCE / exploracion "
+                f"{getattr(policy, 'exploration_rate', 0.0):.2f}"
+            )
+        elif policy_name == "RuleBasedPolicy":
+            policy_label_text = "RuleBasedPolicy / reglas"
+        else:
+            policy_label_text = policy_name
+        active_policies.setdefault(animal.species.value, set()).add(policy_label_text)
 
     map_x = 18
     map_y = 48
@@ -545,7 +561,8 @@ def run_pygame_simulation(
     speed_options = [1, 2, 5, 10]
     speed_idx = 0
     step_accumulator = 0.0
-    graph_five_species = True
+    graph_mode = 0
+    graph_modes = ("ESPECIES", "ECOSISTEMA", "RECOMPENSA")
     selected_variation: str = "total"
     status_banner = ""
 
@@ -555,6 +572,9 @@ def run_pygame_simulation(
     facing_left: dict[str, bool] = {}
 
     history: list[dict[str, object]] = []
+    recent_decisions: deque[tuple[int, str, str, str, float]] = deque(maxlen=600)
+    cumulative_reward = 0.0
+    current_step_reward = 0.0
 
     def record_history_point() -> None:
         snap = snapshot(world)
@@ -568,7 +588,18 @@ def run_pygame_simulation(
             "births": snap["births"],
             "deaths": snap["deaths"],
             "hunts": snap["hunts"],
+            "step_reward": round(current_step_reward, 4),
+            "cumulative_reward": round(cumulative_reward, 4),
+            "critical_count": sum(
+                animal.energy < world.config.rest_energy_threshold
+                or animal.age >= world.config.max_age * 0.8
+                for animal in world.animals
+            ),
         }
+        for action in Action:
+            row[f"action_{action.value.lower()}"] = sum(
+                last_action == action for last_action in world.last_actions.values()
+            )
         for key in VARIATION_KEYS:
             for m_key in ("alive", "reproduced", "food_taken", "distance", "avg_energy"):
                 row[f"{key}_{m_key}"] = telem[key][m_key]
@@ -577,11 +608,44 @@ def run_pygame_simulation(
     record_history_point()
 
     def advance_one_step() -> None:
-        nonlocal prev_positions
+        nonlocal prev_positions, cumulative_reward, current_step_reward
         if world.step_count >= total_steps or not world.animals:
             return
         old_pos = {a.identifier: (a.x, a.y) for a in world.animals}
+        previous_animals = {
+            animal.identifier: (animal, animal.energy, animal.alive)
+            for animal in world.animals
+        }
+        previous_hunts = world.hunts
+        previous_births = world.births
         world.step()
+
+        step_rewards: list[float] = []
+        for identifier, action in world.last_actions.items():
+            previous = previous_animals.get(identifier)
+            if previous is None:
+                continue
+            animal, previous_energy, was_alive = previous
+            step_rewards.append(
+                calculate_reward(
+                    animal,
+                    action,
+                    previous_energy,
+                    was_alive,
+                    previous_hunts,
+                    previous_births,
+                    world,
+                )
+            )
+            variation = animal.variation.value if animal.variation else "unknown"
+            recent_decisions.append(
+                (world.step_count, identifier, variation, action.value, animal.energy)
+            )
+        current_step_reward = (
+            sum(step_rewards) / len(step_rewards) if step_rewards else 0.0
+        )
+        cumulative_reward += current_step_reward
+
         for a in world.animals:
             if a.identifier in old_pos:
                 ox, _ = old_pos[a.identifier]
@@ -621,7 +685,7 @@ def run_pygame_simulation(
                 elif event.key == pygame.K_4:
                     speed_idx = 3
                 elif event.key == pygame.K_g:
-                    graph_five_species = not graph_five_species
+                    graph_mode = (graph_mode + 1) % len(graph_modes)
                 elif event.key == pygame.K_0:
                     selected_variation = "total"
                 elif event.key == pygame.K_e:
@@ -660,7 +724,11 @@ def run_pygame_simulation(
         screen.fill((15, 23, 42))
 
         # Barra superior
-        title_surf = font_title.render("ECOSYSTEM AI — HABITAT & TELEMETRY", True, (248, 250, 252))
+        title_surf = font_title.render(
+            f"ECOSYSTEM AI  |  {policy_label}  |  SEMILLA MUNDO {world.config.seed}",
+            True,
+            (248, 250, 252),
+        )
         screen.blit(title_surf, (18, 12))
 
         pause_btn_rect = pygame.Rect(win_w - 310, 10, 145, 28)
@@ -691,6 +759,7 @@ def run_pygame_simulation(
 
         cell_counts: dict[tuple[int, int], int] = {}
         ticks = pygame.time.get_ticks()
+        critical_count = 0
         for animal in world.animals:
             if not animal.alive:
                 continue
@@ -729,6 +798,19 @@ def run_pygame_simulation(
             pygame.draw.rect(screen, (15, 23, 42), (bx, by, bar_w, 3))
             bar_col = (74, 222, 128) if e_ratio > 0.45 else (248, 113, 113)
             pygame.draw.rect(screen, bar_col, (bx, by, int(bar_w * e_ratio), 3))
+
+            low_energy = animal.energy < world.config.rest_energy_threshold
+            old_age = animal.age >= world.config.max_age * 0.8
+            if low_energy or old_age:
+                critical_count += 1
+                alert_color = (248, 113, 113) if low_energy else (250, 204, 21)
+                pygame.draw.circle(
+                    screen,
+                    alert_color,
+                    (map_x + animal.x * tile + tile // 2, map_y + animal.y * tile + tile // 2),
+                    tile // 2 - 1,
+                    2,
+                )
 
         for (cx, cy), cnt in cell_counts.items():
             if cnt > 1:
@@ -777,16 +859,14 @@ def run_pygame_simulation(
         pygame.draw.line(screen, (51, 65, 85), (side_x + 10, ctrl_y), (side_x + side_w - 10, ctrl_y), 1)
         controls = [
             f"Velocidad: {speed_options[speed_idx]}x  (Teclas 1-4)",
-            "Paso a paso: [N] o [Flecha Der]",
-            "Filtrar ave: Clic en ave o lista",
-            "Reset filtro: [0] (Todas)",
-            "Cambiar grafica: [G]",
-            "Exportar Paper: [E] (CSV + PNG)",
+            "Paso: [N] / flecha derecha",
+            "Filtro: clic en especie | limpiar [0]",
+            f"Grafica [G]: {graph_modes[graph_mode]}  |  Exportar [E]",
         ]
         for idx, line in enumerate(controls):
-            screen.blit(font_xs.render(line, True, (148, 163, 184)), (side_x + 12, ctrl_y + 10 + idx * 20))
+            screen.blit(font_xs.render(line, True, (148, 163, 184)), (side_x + 12, ctrl_y + 9 + idx * 17))
 
-        sup_y = ctrl_y + 142
+        sup_y = ctrl_y + 78
         pygame.draw.line(screen, (51, 65, 85), (side_x + 10, sup_y), (side_x + side_w - 10, sup_y), 1)
         screen.blit(font_sub.render("SUPERVISORES COLECTIVOS", True, (56, 189, 248)), (side_x + 12, sup_y + 8))
         h_obj = world.objectives.get(next((s for s in world.objectives if s.value == "herbivore"), None))
@@ -795,6 +875,22 @@ def run_pygame_simulation(
         c_obj_txt = c_obj.value.upper() if c_obj else "AUTONOMO"
         screen.blit(font_sm.render(f"Herbivoros: {h_obj_txt}", True, (74, 222, 128)), (side_x + 12, sup_y + 32))
         screen.blit(font_sm.render(f"Carnivoros: {c_obj_txt}", True, (248, 113, 113)), (side_x + 12, sup_y + 52))
+
+        policy_y = sup_y + 76
+        pygame.draw.line(screen, (51, 65, 85), (side_x + 10, policy_y), (side_x + side_w - 10, policy_y), 1)
+        screen.blit(font_sub.render("POLITICAS INDIVIDUALES", True, (250, 204, 21)), (side_x + 12, policy_y + 7))
+        for idx, (species_key, species_label) in enumerate((
+            ("herbivore", "Herbivoros"),
+            ("carnivore", "Carnivoros"),
+        )):
+            descriptions = sorted(active_policies.get(species_key, set()))
+            policy_text = "; ".join(descriptions) if descriptions else "Sin individuos activos"
+            if len(policy_text) > 48:
+                policy_text = policy_text[:45] + "..."
+            policy_color = (74, 222, 128) if species_key == "herbivore" else (248, 113, 113)
+            line_y = policy_y + 27 + idx * 20
+            screen.blit(font_xs.render(species_label.upper(), True, policy_color), (side_x + 12, line_y))
+            screen.blit(font_xs.render(policy_text, True, (226, 232, 240)), (side_x + 98, line_y))
 
         if status_banner:
             screen.blit(font_xs.render(status_banner, True, (250, 204, 21)), (side_x + 12, map_y + map_h - 22))
@@ -811,7 +907,7 @@ def run_pygame_simulation(
 
         graph_toggle_rect = pygame.Rect(18 + left_w - 150, panel_y + 7, 138, 22)
         pygame.draw.rect(screen, (51, 65, 85), graph_toggle_rect, border_radius=5)
-        g_lbl = "5 Especies" if graph_five_species else "H vs C"
+        g_lbl = graph_modes[graph_mode]
         g_surf = font_xs.render(g_lbl, True, (226, 232, 240))
         screen.blit(g_surf, g_surf.get_rect(center=graph_toggle_rect.center))
 
@@ -828,29 +924,39 @@ def run_pygame_simulation(
         pygame.draw.rect(screen, (15, 23, 42), (gx0, gy0, gw, gh), border_radius=6)
 
         if len(history) >= 2:
-            if graph_five_species:
+            if graph_mode == 0:
                 series_defs = [
                     (f"{v.value}_alive", BIRD_METADATA[v]["color"], BIRD_METADATA[v]["short_name"])
                     for v in BIRD_ORDER
                 ]
-            else:
+            elif graph_mode == 1:
                 series_defs = [
                     ("herbivores", (74, 222, 128), "Herbivores"),
                     ("carnivores", (248, 113, 113), "Carnivores"),
                     ("food", (250, 204, 21), "Food"),
                 ]
+            else:
+                series_defs = [
+                    ("cumulative_reward", (56, 189, 248), "Reward promedio acumulado"),
+                    ("step_reward", (250, 204, 21), "Reward promedio/paso"),
+                ]
 
-            max_val = max(
-                10,
-                max(int(row[col]) for row in history for col, _, _ in series_defs),
-            )
+            graph_values = [
+                float(row[col])
+                for row in history
+                for col, _, _ in series_defs
+            ]
+            min_val = min(0.0, min(graph_values))
+            max_val = max(1.0, max(graph_values))
+            value_span = max(max_val - min_val, 1.0)
             plot_top = gy0 + 24
             plot_h = gh - 24
 
             for frac in (0.25, 0.5, 0.75, 1.0):
                 ly = plot_top + plot_h - int(plot_h * frac)
                 pygame.draw.line(screen, (30, 41, 59), (gx0, ly), (gx0 + gw, ly), 1)
-                val_txt = font_xs.render(str(int(max_val * frac)), True, (100, 116, 139))
+                grid_value = min_val + value_span * frac
+                val_txt = font_xs.render(f"{grid_value:.1f}", True, (100, 116, 139))
                 screen.blit(val_txt, (gx0 - 24, ly - 6))
 
             n_pts = len(history)
@@ -858,7 +964,8 @@ def run_pygame_simulation(
                 pts = []
                 for idx, row in enumerate(history):
                     px = gx0 + int((idx / max(1, n_pts - 1)) * (gw - 8)) + 4
-                    py = plot_top + plot_h - int((int(row[col_name]) / max_val) * (plot_h - 8)) - 4
+                    value_ratio = (float(row[col_name]) - min_val) / value_span
+                    py = plot_top + plot_h - int(value_ratio * (plot_h - 8)) - 4
                     pts.append((px, py))
                 if len(pts) >= 2:
                     pygame.draw.lines(screen, color, False, pts, 2)
@@ -901,8 +1008,8 @@ def run_pygame_simulation(
             c_idx = idx % 2
             r_idx = idx // 2
             rx = right_x + 12 + c_idx * (col_w + 8)
-            ry = panel_y + 34 + r_idx * 34
-            rect = pygame.Rect(rx, ry, col_w, 30)
+            ry = panel_y + 34 + r_idx * 27
+            rect = pygame.Rect(rx, ry, col_w, 24)
             bird_row_rects[key] = rect
 
             is_sel = selected_variation == key
@@ -917,13 +1024,13 @@ def run_pygame_simulation(
 
             tx_offset = rx + 8
             if icon is not None:
-                mini = pygame.transform.scale(icon, (20, 20))
-                screen.blit(mini, (rx + 6, ry + 5))
+                mini = pygame.transform.scale(icon, (18, 18))
+                screen.blit(mini, (rx + 6, ry + 3))
                 tx_offset = rx + 30
 
             alive_num = telem[key]["alive"]
             row_txt = font_xs.render(f"{title}: Alive {alive_num}", True, col if is_sel else (226, 232, 240))
-            screen.blit(row_txt, (tx_offset, ry + 8))
+            screen.blit(row_txt, (tx_offset, ry + 6))
 
         sel_stats = telem[selected_variation]
         sel_title = (
@@ -931,8 +1038,16 @@ def run_pygame_simulation(
             if selected_variation == "total"
             else BIRD_METADATA[Variation(selected_variation)]["short_name"].upper()
         )
+        reward_line = (
+            f"Reward prom. acumulado: {cumulative_reward:+.2f}  |  "
+            f"Paso: {current_step_reward:+.2f}  |  "
+            f"Estado critico: {critical_count}"
+        )
+        reward_color = (248, 113, 113) if critical_count else (250, 204, 21)
+        screen.blit(font_xs.render(reward_line, True, reward_color), (right_x + 12, panel_y + 119))
+
         cards_y = panel_y + 144
-        cards_h = panel_h - 154
+        cards_h = 58
         card_w = (right_w - 42) // 4
         cards = [
             ("ALIVE #", f"{sel_stats['alive']}", f"Avg E: {sel_stats['avg_energy']}", (74, 222, 128)),
@@ -953,6 +1068,29 @@ def run_pygame_simulation(
             # Dibujar el subtítulo 8px a la derecha de donde termina el número
             sub_x = cx + 8 + val_surf.get_width() + 8
             screen.blit(font_xs.render(c_sub, True, (148, 163, 184)), (sub_x, cards_y + 32))
+
+        log_y = cards_y + cards_h + 8
+        pygame.draw.line(
+            screen,
+            (51, 65, 85),
+            (right_x + 12, log_y),
+            (right_x + right_w - 12, log_y),
+            1,
+        )
+        screen.blit(font_xs.render("DECISIONES RECIENTES", True, (148, 163, 184)), (right_x + 12, log_y + 4))
+        selected_decisions = [
+            item
+            for item in reversed(recent_decisions)
+            if selected_variation == "total" or item[1] == selected_variation
+        ][:4]
+        if selected_decisions:
+            for idx, (decision_step, identifier, variation, action, energy) in enumerate(selected_decisions):
+                bird_name = BIRD_METADATA[Variation(variation)]["short_name"] if variation in Variation._value2member_map_ else variation
+                action_color = (248, 113, 113) if action in (Action.FLEE.value, Action.HUNT.value) else (56, 189, 248)
+                line = f"t{decision_step:03d} #{identifier[:5]} {bird_name:<8} {action:<9} E {energy:4.1f}"
+                screen.blit(font_xs.render(line, True, action_color), (right_x + 12, log_y + 20 + idx * 15))
+        else:
+            screen.blit(font_xs.render("Aun no hay decisiones registradas", True, (100, 116, 139)), (right_x + 12, log_y + 22))
 
         pygame.display.flip()
 
