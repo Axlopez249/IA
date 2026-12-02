@@ -26,7 +26,7 @@ class SimulationConfig:
     # Reglas de reproducción
     reproduction_age: int = 5
     reproduction_energy_threshold: float = 30.0
-    reproduction_cost: float = 15.0
+    reproduction_cost: float = 10.0
     
     # Otros límites
     max_steps: int = 100

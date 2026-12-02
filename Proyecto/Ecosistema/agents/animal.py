@@ -97,9 +97,9 @@ class Animal:
             if self.variation == Variation.H_NORMAL:
                 return 2, 1.0
             elif self.variation == Variation.H_FAST:
-                return 3, 1.5
+                return 2, 1.3
             elif self.variation == Variation.H_SLOW:
-                return 1, 0.5
+                return 1, 0.8
             elif self.variation == Variation.C_RESISTANT:
                 return 1, 0.5
             elif self.variation == Variation.C_FAST:
