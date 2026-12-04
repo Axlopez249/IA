@@ -1,0 +1,533 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+
+% ---------------------------------------------------------
+% PAQUETES
+% ---------------------------------------------------------
+\usepackage[utf8]{inputenc}
+\usepackage[spanish,es-tabla]{babel}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{array}
+\usepackage{hyperref}
+\usepackage{float}
+\usepackage{xcolor}
+\usepackage{enumitem}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=black,
+    citecolor=black,
+    urlcolor=blue
+}
+
+% ---------------------------------------------------------
+% INFORMACIÓN DEL DOCUMENTO
+% ---------------------------------------------------------
+
+\title{Comportamiento Adaptativo y Toma de Decisiones en Agentes Ecológicos mediante Aprendizaje por Refuerzo: Revisión y Evaluación Experimental}
+
+\author{
+\IEEEauthorblockN{Axel López Vega}
+\and
+\IEEEauthorblockN{Kevin Núñez Camacho}
+\and
+\IEEEauthorblockN{Felipe Murillo}
+}
+
+% ---------------------------------------------------------
+% DOCUMENTO
+% ---------------------------------------------------------
+
+\begin{document}
+
+\maketitle
+
+% ---------------------------------------------------------
+% RESUMEN
+% ---------------------------------------------------------
+
+\begin{abstract}
+Para estudiar el comportamiento animal por medios computacionales hace falta representar individuos que reaccionen a cambios en el ambiente, a la disponibilidad de recursos, a las amenazas y a la presencia de otros organismos. Los Modelos Basados en Agentes (ABM) resuelven esto con entidades autónomas, y el Aprendizaje por Refuerzo (RL) permite ver cómo esas entidades llegan por sí solas a estrategias de decisión a fuerza de interactuar con su entorno.
+
+En este artículo presentamos una revisión sistemática de 23 trabajos sobre aprendizaje por refuerzo, modelado basado en agentes, teoría de forrajeo, sistemas multiagente y comportamiento emergente. A la revisión le sumamos el diseño, la implementación y la evaluación experimental de un simulador 2D discreto de un ecosistema con herbívoros y carnívoros, cuyos individuos se parametrizan con cinco arquetipos morfológicos y metabólicos inspirados en rasgos aviares (AVONET / Global Avian Species). El problema se formaliza como un Proceso de Decisión de Markov (MDP) con observación local parcial de 20 variables normalizadas, un espacio de acciones discreto con enmascaramiento por especie y una función de recompensa con \textit{reward shaping} que apunta a la homeostasis energética, la supervivencia y el equilibrio trófico; de forma opcional, el sistema incluye supervisores colectivos jerárquicos que coordinan a la población.
+
+Sobre esta arquitectura entrenamos una política neuronal multicapa con el algoritmo REINFORCE ($\gamma = 0.99$) y la comparamos con una política aleatoria uniforme y con una política heurística basada en reglas, usando cinco semillas independientes ($1\text{--}5$). También reportamos un estudio de sensibilidad de la tasa de aprendizaje ($\alpha \in \{0.005, 0.010, 0.020\}$) con tres semillas por configuración. En ambos casos revisamos las curvas de entrenamiento, la dispersión entre réplicas y las métricas de fitness ecológico, recompensa acumulada, tasa de éxito y longitud de episodio. Por último, describimos una interfaz de operación y monitoreo que expone la política, registra sus decisiones y hace observable el trabajo de los supervisores colectivos, y discutimos los riesgos de especificación del objetivo y los límites de un eventual despliegue.
+\end{abstract}
+
+% ---------------------------------------------------------
+% 1. INTRODUCCIÓN
+% ---------------------------------------------------------
+
+\section{Introducción}
+
+Un ecosistema es, ante todo, un sistema dinámico en el que muchos organismos se influyen mutuamente mientras el entorno no deja de cambiar. Lo que hace cada individuo depende de su estado fisiológico (cuánta energía tiene, qué edad) y de lo que ocurre a su alrededor: si hay alimento cerca, si se aproxima un depredador o una presa, qué tan poblada está la zona. Llevar todo esto a un modelo computacional obliga a conciliar la autonomía de cada individuo con las restricciones ecológicas del conjunto.
+
+Los Modelos Basados en Agentes (ABM) son una vía natural para ello, ya que representan a los organismos como entidades autónomas con estado interno y capacidad de acción, y permiten estudiar cómo decisiones locales terminan produciendo patrones colectivos emergentes. El inconveniente es que los ABM clásicos suelen apoyarse en reglas heurísticas escritas a mano por quien diseña el modelo, de modo que el agente poco puede hacer frente a situaciones que nadie anticipó durante el modelado.
+
+El Aprendizaje por Refuerzo (RL) propone otra cosa: que el agente construya su propia política de decisión a partir de la experiencia y de las recompensas que recibe. En ecología computacional ya se ha usado para el forrajeo óptimo, la evasión de depredadores, la adaptación a la escasez y la coordinación entre agentes, y es frecuente que esos trabajos incorporen observabilidad parcial, variables interoceptivas o algún tipo de memoria.
+
+Aun así, lo que el agente termina haciendo depende mucho de cómo se represente el estado y de cómo se diseñe la recompensa. Si la observación es incompleta, el agente no logra distinguir situaciones ecológicamente relevantes. Si la recompensa está mal calibrada aparece la \textit{reward misspecification}: el agente descubre atajos matemáticos, como quedarse inmóvil indefinidamente o sobreexplotar un recurso, que elevan el retorno numérico pero no se parecen en nada a una conducta biológicamente plausible.
+
+Partiendo de este problema, el trabajo combina una revisión estructurada de la literatura con el desarrollo y la evaluación experimental de un simulador ecológico 2D. Nos guían dos preguntas:
+
+\begin{itemize}
+    \item \textbf{PI1:} ¿Cómo surgen los comportamientos adaptativos y las estrategias de supervivencia, individuales o colectivas, en agentes simulados que enfrentan variabilidad metabólica, depredación y escasez de recursos?
+    \item \textbf{PI2:} ¿Qué variables de estado (sensoriales e internas) y qué estructuras de recompensa sirven para modelar decisiones ecológicas sin caer en sesgos ni en conductas indeseadas (\textit{reward misspecification})?
+\end{itemize}
+
+% ---------------------------------------------------------
+% 2. METODOLOGÍA DE LA REVISIÓN
+% ---------------------------------------------------------
+
+\section{Metodología de la Revisión}
+
+Analizamos 23 publicaciones científicas escogidas por su relación con el cruce entre aprendizaje por refuerzo, modelos basados en agentes y ecología computacional. El corpus incluye trabajos sobre forrajeo individual, memoria episódica, modelos del mundo, homeostasis fisiológica, dinámicas depredador-presa y aprendizaje por refuerzo multiagente (MARL).
+
+\subsection{Dimensiones de análisis}
+
+Como los estudios usan algoritmos y entornos muy distintos entre sí, fijamos cuatro dimensiones transversales para poder compararlos:
+
+\begin{enumerate}
+    \item \textbf{Representación del estado:} variables internas (energía, saciedad, edad), percepción espacial local, detección de vecinos y mecanismos de memoria.
+    \item \textbf{Función de recompensa:} cómo se estructuran los incentivos (dispersos, densos, cuadráticos u homeostáticos) y si el objetivo es individual o poblacional.
+    \item \textbf{Entorno e interacción:} regeneración de recursos, grado de observabilidad, escala espacial y tipo de interacción (competencia, depredación o cooperación).
+    \item \textbf{Comportamiento y evaluación:} estrategias emergentes que se observan y métricas cuantitativas usadas para validar el desempeño ecológico.
+\end{enumerate}
+
+\subsection{Clasificación temática y criterios comparativos}
+
+Agrupamos los estudios en cuatro áreas: (1) \textit{forrajeo y adaptación ante escasez de recursos}, (2) \textit{representación del estado, percepción y memoria}, (3) \textit{funciones de recompensa y homeostasis} y (4) \textit{comportamiento colectivo y sistemas multiagente}. Los criterios que usamos en la matriz comparativa se resumen en la Tabla~\ref{tab:dimensiones}.
+
+\begin{table}[H]
+\centering
+\caption{Criterios utilizados para el análisis comparativo de la literatura}
+\label{tab:dimensiones}
+\small
+\begin{tabular}{p{2.5cm} p{5.5cm}}
+\toprule
+\textbf{Dimensión} & \textbf{Aspecto considerado} \\
+\midrule
+Algoritmo & Técnica de aprendizaje por refuerzo y paradigma de entrenamiento. \\
+Estado & Variables internas, ambientales, espaciales, sociales y temporales. \\
+Observabilidad & Información completa o parcial disponible durante la decisión. \\
+Recompensa & Tipo de señal, objetivo incentivado y control de sesgos. \\
+Entorno & Distribución y regeneración de recursos, amenazas y dinámica espacial. \\
+Interacción & Número de agentes y presencia de cooperación, competencia o supervisión. \\
+Comportamiento & Estrategias individuales o colectivas observadas en simulación. \\
+Evaluación & Métricas de supervivencia, recompensa, éxito y estabilidad. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% ---------------------------------------------------------
+% 3. FUNDAMENTOS CONCEPTUALES
+% ---------------------------------------------------------
+
+\section{Fundamentos Conceptuales}
+
+\subsection{Modelos Basados en Agentes y Aprendizaje por Refuerzo}
+
+En un ABM ecológico cada organismo es una entidad autónoma, con atributos fisiológicos y espaciales, que interactúa a nivel local con los recursos y con otros individuos. Al incorporar Aprendizaje por Refuerzo, la regla de decisión fija se reemplaza por una política parametrizada $\pi_\theta(a_t \mid s_t)$, que se optimiza a partir de la secuencia de transiciones:
+\begin{equation}
+s_t \rightarrow a_t \rightarrow r_t \rightarrow s_{t+1},
+\end{equation}
+donde $s_t$ es la observación del estado en el instante $t$, $a_t$ la acción ejecutada, $r_t$ la recompensa escalar recibida y $s_{t+1}$ el estado resultante. Si $\pi_\theta$ se aproxima con redes neuronales profundas (DRL), el agente puede generalizar sobre observaciones continuas o de alta dimensión, aunque sigue dependiendo de la calidad de sus señales sensoriales y de la recompensa.
+
+\subsection{Observabilidad Parcial y Memoria}
+
+En la naturaleza ningún organismo conoce el ecosistema completo; todos actúan con la información que alcanza su radio sensorial. Formalmente, esto equivale a un Proceso de Decisión de Markov Parcialmente Observable (POMDP), en el que la observación $o_t$ es una proyección local del estado global $s_t$. Con esa limitación, los agentes tienen que inferir dónde hay recursos y qué tan expuestos están a un depredador a partir de lo que perciben cerca, o bien apoyarse en representaciones internas de lo vivido antes.
+
+\subsection{Aprendizaje Multiagente y Comportamiento Emergente}
+
+Cuando varios agentes aprenden o actúan a la vez en un entorno compartido (MARL), lo que hace uno modifica la distribución de recursos y amenazas que perciben los demás. De ahí surgen la no-estacionariedad y los problemas de asignación de crédito (\textit{credit assignment}). Aquí entendemos por comportamiento emergente cualquier patrón macroscópico, como el agrupamiento, la especialización de roles o el equilibrio poblacional, que resulta de la interacción dinámica entre agentes y entorno sin que nadie lo haya codificado como una regla determinista.
+
+% ---------------------------------------------------------
+% 4. ANÁLISIS DE LA LITERATURA
+% ---------------------------------------------------------
+
+\section{Análisis de la Literatura}
+
+La Tabla~\ref{tab:comparativa_completa} sintetiza los 23 trabajos analizados y pone en contraste sus técnicas, entornos de simulación, métricas principales, hallazgos y limitaciones.
+
+\subsection{Forrajeo y adaptación ante la escasez de recursos}
+
+Lo revisado sugiere que forrajear bien en condiciones de escasez exige que el agente sepa anticiparse y ajustarse en el tiempo. Con modelos del mundo latentes, por ejemplo, los agentes convergen a políticas coherentes con el Teorema del Valor Marginal sin necesidad de tablas explícitas \cite{Paper4}. En parches estocásticos que se agotan poco a poco, las aves aprenden a estimar la calidad del parche a partir del intervalo entre capturas \cite{Paper13}. Por su lado, algoritmos \textit{model-free} como TD3 logran identificar estrategias resilientes ante puntos de inflexión ecológica \cite{Paper3} y perturbaciones ambientales severas \cite{Paper10}.
+
+\subsection{Representación del estado, percepción y memoria}
+
+Cuando se combina la percepción espacial local con variables interoceptivas, el comportamiento resultante gana bastante realismo. Las señales de saciedad, por ejemplo, permiten regular la velocidad de desplazamiento y hacer pausas voluntarias para ahorrar energía \cite{Paper1}. Si la escasez es extrema, la memoria episódica (qué se guardó, dónde y cuándo) ayuda a no volver a parches que ya se agotaron \cite{Paper5}. Otra opción que se repite en los ABM ecológicos es estructurar el estado con vecindades espaciales pequeñas ($3\times 3$), indicadores fisiológicos internos y gradientes hacia los recursos \cite{Paper2}; esta práctica cuenta con el respaldo de datos espaciales de idoneidad de hábitat \cite{Survey2} y de taxonomías de acción \cite{Paper8}, y en la práctica se ha vuelto un estándar efectivo.
+
+\subsection{Funciones de recompensa y homeostasis}
+
+Diseñar la recompensa es de lo más delicado, sobre todo por el riesgo de \textit{reward misspecification} \cite{Survey1, Survey3}. Para evitar a la vez la inanición y el consumo descontrolado, varios autores recurren a funciones homeostáticas cuadráticas que castigan la desviación respecto de un rango energético óptimo \cite{Paper2, Paper14}. Si hay depredadores, se pondera la ganancia de energía contra el riesgo de ser capturado, lo que refleja el conflicto biológico entre hambre y miedo \cite{Paper6}. En escenarios multiagente con recursos limitados, las recompensas puramente individuales tienden a terminar en la tragedia de los comunes; por eso algunos proponen redes predictoras de recompensa poblacional (MARP) \cite{Paper11} o esquemas evolutivos basados en teoría de juegos \cite{Paper9}.
+
+\subsection{Comportamiento colectivo y sistemas multiagente}
+
+En los sistemas multiagente pueden aparecer patrones colectivos complejos sin que nadie los programe. En cuadrículas 2D acotadas, por ejemplo, agentes perseguidores llegan a desarrollar hasta 21 tácticas coordinadas usando solo recompensas terminales de resultado \cite{Paper16}. La cohesión de las bandadas surge al minimizar los costos locales de dispersión y hacinamiento \cite{Paper17}, y el agrupamiento (\textit{swarming}) aparece incluso entre agentes egoístas, como forma de compensar puntos ciegos cuando la visión es parcial \cite{Paper18, Paper19, Paper20} y de mejorar las búsquedas en grupo \cite{Paper7}. Asignar identificadores únicos rompe la simetría entre agentes, lo que favorece la especialización de roles y evita fases de congestión \cite{Paper12}. Eso sí, Barton et al. \cite{Paper15} advierten que una recompensa media alta no prueba por sí sola que haya coordinación causal; para saberlo hay que analizar estadísticamente las trayectorias.
+
+\begin{table*}[tbp]
+\centering
+\caption{Comparativa de Literatura Relevante (23 Trabajos Analizados)}
+\label{tab:comparativa_completa}
+\scriptsize
+\begin{tabular}{p{1.65cm} c p{1.95cm} p{2.05cm} p{2.15cm} p{3.55cm} p{3.45cm}}
+\toprule
+\textbf{Referencia} & \textbf{Año} & \textbf{Técnica} & \textbf{Dataset/Entorno} & \textbf{Métrica Principal} & \textbf{Resultado Reportado} & \textbf{Limitación Identificada} \\
+\midrule
+Sokoloski et al. \cite{Paper1} & 2024 & DRL (Memoria GRU) & Forrajeo visual (Gridworld) & Nivel de saciedad & Agentes aprenden pausas voluntarias y discriminan alimentos venenosos. & Requiere ajuste fino de penalizaciones para evitar inactividad. \\
+\addlinespace
+Strannegård et al. \cite{Paper2} & 2026 & DRL + ABM & Cuadrícula 2D ($3\times 3$ vecindad) & Estabilidad energética & Resiliencia ante degradación, estrés térmico y escasez de recursos. & Recompensas dispersas iniciales requirieron función cuadrática. \\
+\addlinespace
+Lapeyrolerie et al. \cite{Paper3} & 2022 & TD3 (Model-free) & Simulación ecológica (Gym) & Retorno acumulado & Estrategias óptimas ante puntos de inflexión (\textit{tipping points}). & Alto riesgo de \textit{reward misspecification} en POMDP mal formulados. \\
+\addlinespace
+Fonseca et al. \cite{Paper4} & 2025 & World Models (RL) & Forrajeo heterogéneo & Ganancia de energía neta & Convergencia natural hacia estrategias del Teorema del Valor Marginal. & Fuerte dependencia de la memoria latente predictiva. \\
+\addlinespace
+Brea et al. \cite{Paper5} & 2023 & Modelo Cognitivo & Entornos con escasez extrema & Tiempo de supervivencia & Memoria episódica (qué, dónde, cuándo) supera periodos sin recursos. & Alta complejidad arquitectónica espacio-temporal. \\
+\addlinespace
+Coleman et al. \cite{Paper6} & 2005 & Redes Neuronales & Escenario con depredadores & Balance riesgo-recompensa & Emergencia de decisiones dinámicas de huida, descanso o alimentación. & Acoplamiento rígido entre hambre y estrés. \\
+\addlinespace
+Urbaniak et al. \cite{Paper7} & 2024 & MARL (Búsqueda grupal) & Espacio de búsqueda colectiva & Estadísticas de movimiento & Vincula decisiones individuales con patrones colectivos (vuelos de Lévy). & Complejidad al equilibrar beneficio individual y competencia. \\
+\addlinespace
+Zia et al. \cite{Paper8} & 2026 & Visión por Computadora & Secuencias de acciones motoras & Taxonomía de acciones & Taxonomías estándar para estructurar catálogos de acciones animales. & Centrado en reconocimiento visual más que en RL. \\
+\addlinespace
+DeAngelis \& Diaz \cite{Survey1} & 2019 & Model-Based RL & Forrajeo en parches & Tasa de retorno & Demuestra que la anticipación supera a las reglas fijas. & Revisión teórica sin banco de pruebas numérico unificado. \\
+\addlinespace
+Zheng et al. \cite{Paper9} & 2026 & RL + Teoría de Juegos & Recursos compartidos & Tasa de coordinación & Transición autónoma entre competencia y cooperación grupal. & Recompensas estáticas fallan ante dinámicas evolutivas. \\
+\addlinespace
+Willoughby et al. \cite{Paper10} & 2025 & IA + ABM & Poblaciones silvestres & Supervivencia global & Respuestas adaptativas ante perturbaciones severas (sequías, clima). & Exige cruzar atributos fisiológicos con variables macroescala. \\
+\addlinespace
+Caftory et al. \cite{Paper11} & 2026 & Red Predictora (MARP) & Cuadrícula de escasez (Harvest) & Éxito poblacional & Regula la tragedia de los comunes mediante predicción grupal. & Recompensas diseñadas a mano colapsan bajo escasez. \\
+\addlinespace
+Yamaguchi \cite{Paper12} & 2025 & IQL (Independent RL) & Gridworld acotado 2D & CSR y TD-error & Identificadores \textit{one-hot} generan roles biológicos especializados. & Sin IDs únicos, las redes colapsan en congestión. \\
+\addlinespace
+Kilpatrick et al. \cite{Paper13} & 2026 & RL (Parches estocásticos) & Parches variables & Intervalos de tiempo / conteo & Divergencia entre reglas de conteo y temporización según el entorno. & Sacrifica ganancia inmediata para adquirir información. \\
+\addlinespace
+Pihlakas \cite{Paper14} & 2025 & Multi-objective MARL & Gym / PettingZoo Gridworld & Regeneración de recursos & Penalizaciones cuadráticas equilibran homeostasis y evitan extinciones. & Consumo desregulado colapsa la regeneración a cero. \\
+\addlinespace
+Zerrouk et al. \cite{Survey2} & 2025 & Remote Sensing / ML & Mapas de humedales y aves & Habitat Suitability Index & Fundamenta capas espaciales precisas para hábitats aviares. & Fuerte dependencia de la resolución de teledetección. \\
+\addlinespace
+Barton et al. \cite{Paper15} & 2018 & MADDPG / MARL & Entorno continuo 2D & Recompensa de captura & Mejora sustancial ($13.70$ vs $1.85$) frente a políticas fijas. & Alto desempeño numérico no garantiza coordinación causal. \\
+\addlinespace
+Xu \& Dang \cite{Paper16} & 2025 & MADDPG & Gridworld 2D acotado & Éxito de captura & $99.9\%$ de éxito desarrollando 21 patrones tácticos de persecución. & Excluye recompensas continuas por distancia. \\
+\addlinespace
+Brambati et al. \cite{Paper17} & 2026 & Q-Learning & Espacio continuo & Orden polar (Cohesión) & Emergencia de bandadas cohesivas minimizando costo local. & Vector de estado reducido a distancia topológica. \\
+\addlinespace
+Hahn et al. \cite{Paper18} & 2020 & MARL (Agentes egoístas) & Espacio continuo (Visión parcial) & Recompensa individual & Agrupamiento (\textit{swarming}) emerge para cubrir puntos ciegos. & Cooperación depende estrictamente de visión parcial. \\
+\addlinespace
+Kölle et al. \cite{Paper19} & 2024 & MARL / PPO (Shared) & Aquarium (PettingZoo) & Supervivencia por paso & Nado direccional coordinado y resistencia a hambruna de caza. & Requiere recompensa dispersa y neutral. \\
+\addlinespace
+López-Incera et al. \cite{Paper20} & 2020 & Projective Simulation & Forrajeo variable & Ajuste a vuelos de Lévy & Alineación de bandada se adapta a la distancia del alimento. & Variante algorítmica ajena al DRL estándar. \\
+\addlinespace
+Gronauer \& Diepold \cite{Survey3} & 2021 & MARL (Survey) & Múltiples benchmarks & Eficiencia y convergencia & Estructura retos de no-estacionariedad y asignación de crédito. & Síntesis bibliográfica sin experimento propio. \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+% ---------------------------------------------------------
+% 5. IDENTIFICACIÓN DE BRECHAS
+% ---------------------------------------------------------
+
+\section{Identificación de Brechas y Abordaje del Proyecto}
+
+La revisión deja ver tres brechas principales en el modelado ecológico con aprendizaje por refuerzo. A continuación explicamos cada una y cómo la aborda el simulador que desarrollamos:
+
+\begin{itemize}
+    \item \textbf{1. Modelado de compromisos metabólicos bajo escasez:} Muchos estudios trabajan con agentes homogéneos o con entornos de abundancia relativa, y no distinguen tasas metabólicas ni capacidades locomotoras entre fenotipos \cite{Paper2, Paper14}. \textit{Abordaje:} definimos cinco arquetipos aviares que difieren en el compromiso entre acciones por turno y gasto metabólico, y los acoplamos a una función de recompensa que regula el descanso según el umbral energético.
+    \item \textbf{2. Riesgo de \textit{Reward Misspecification} en políticas aprendidas:} Como señalan Barton et al. \cite{Paper15} y Caftory et al. \cite{Paper11}, una recompensa diseñada a mano puede inducir estrategias degeneradas, por ejemplo la inactividad permanente. \textit{Abordaje:} formulamos explícitamente una recompensa con normalización energética y penalización por descanso innecesario, y contrastamos REINFORCE con una política aleatoria y una heurística, usando varias semillas y un análisis de sensibilidad de la tasa de aprendizaje.
+    \item \textbf{3. Coordinación jerárquica sin pérdida de especialización por especie:} En varios entornos multiagente faltan mecanismos colectivos que prevengan la extinción local, o bien se usan espacios de acción idénticos para especies distintas \cite{Paper12}. \textit{Abordaje:} incorporamos una capa opcional de supervisión colectiva por especie (\texttt{SEARCH\_FOOD}, \texttt{HUNT}, \texttt{GROUP}, \texttt{SURVIVE}) junto con un enmascaramiento de acciones válidas propio de herbívoros y de carnívoros.
+\end{itemize}
+
+% ---------------------------------------------------------
+% 6. METODOLOGÍA EXPERIMENTAL
+% ---------------------------------------------------------
+
+\section{Metodología Experimental}
+
+El simulador es un ecosistema 2D discreto escrito en Python puro (ni el núcleo neuronal ni la simulación dependen de librerías externas). El mundo mide $30 \times 20$ celdas y arranca con $60$ herbívoros, $8$ carnívoros y $45$ unidades de alimento, que se regeneran de forma estocástica con una tasa de $0.08$ por paso. Los nombres de hábitat que aparecen en la interfaz de visualización (por ejemplo, \textit{Night Forest} o \textit{Lake \& Shore}) son solo etiquetas asociadas a cada tipo de ave para facilitar la lectura del mapa; no añaden reglas a la dinámica del MDP que se describe a continuación.
+
+\subsection{Parametrización Biológica de Arquetipos}
+
+Para que el ecosistema tuviera heterogeneidad ecológica y fuera reproducible, tomamos como referencia conceptual los conjuntos de datos \textit{Birds Global Avian Species Morphological and Ecological Traits} y \textit{AVONET Supplementary Dataset 1}. No importamos cada especie tal cual, porque eso nos habría quitado control experimental; en su lugar, abstrajimos los rangos de velocidad locomotora y longevidad de esas fuentes en cinco perfiles controlados (\texttt{Variation}), que se resumen en la Tabla~\ref{tab:perfiles}.
+
+\begin{table}[H]
+\centering
+\caption{Perfiles morfológicos y metabólicos adaptados de fuentes aviares}
+\label{tab:perfiles}
+\scriptsize
+\begin{tabular}{p{1.55cm} p{1.95cm} c c c}
+\toprule
+\textbf{Perfil} & \textbf{Arquetipo} & \textbf{Ref. Vel./Vida} & \textbf{Acc./Turno} & \textbf{Mult. Metab.} \\
+\midrule
+\texttt{H\_FAST} & Waterfowl (Ducks) & $99\text{ km/h}$ / $17.1\text{ a}$ & $3$ & $1.5\times$ \\
+\texttt{H\_NORMAL} & Songbird (Songbirds) & $55\text{ km/h}$ / $9.7\text{ a}$ & $2$ & $1.0\times$ \\
+\texttt{H\_SLOW} & Parrot (Parrots) & $58\text{ km/h}$ / $79.5\text{ a}$ & $1$ & $0.5\times$ \\
+\texttt{C\_FAST} & Raptor (Hawks) & $319\text{ km/h}$ / $11.7\text{ a}$ & $2$ & $1.2\times$ \\
+\texttt{C\_RESISTANT} & Owl (Owls) & $47\text{ km/h}$ / $24.9\text{ a}$ & $1$ & $0.5\times$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Formalización del Proceso de Decisión de Markov}
+
+Planteamos el entorno como un MDP por individuo, $\mathcal{M} = (\mathcal{S}, \mathcal{A}, \mathcal{P}, \mathcal{R}, \gamma)$, con observabilidad parcial (radio de percepción $R = 5$ en distancia Manhattan):
+
+\begin{itemize}
+    \item \textbf{Espacio de Estados ($\mathcal{S} \subset [-1, 1]^{20}$):} Es un vector local de 20 características normalizadas. Incluye la energía ($E_t / E_{\max}$, con $E_0 = 30$ y $E_{\max} = 60$), la edad ($t_{\text{edad}} / 300$), la distancia normalizada y el desplazamiento relativo $(\Delta x, \Delta y)$ hacia la comida, el depredador y la presa más cercanos dentro de $R=5$, el conteo normalizado de vecinos de la misma especie y de otras, la cantidad de comida visible, las distancias normalizadas a los cuatro bordes del mapa y una codificación \textit{one-hot} de la especie.
+    \item \textbf{Espacio de Acciones ($\mathcal{A}$):} La red tiene seis salidas discretas, con un enmascaramiento estricto por especie. Los herbívoros pueden elegir entre $\{\texttt{MOVE}, \texttt{EAT}, \texttt{FLEE}, \texttt{REST}, \texttt{REPRODUCE}\}$ y los carnívoros entre $\{\texttt{MOVE}, \texttt{HUNT}, \texttt{FLEE}, \texttt{REST}, \texttt{REPRODUCE}\}$.
+    \item \textbf{Dinámica de Transición ($\mathcal{P}$):} Cada acción modifica la posición y el balance energético. Moverse cuesta $c_{\text{mov}} = 1.0$ multiplicado por el factor metabólico del perfil, y además se descuenta un costo basal de hambre de $c_{\text{hambre}} = 0.2$ por paso. Comer aporta $E_{\text{food}} = 10.0$; cazar aporta $E_{\text{hunt}} = 15.0$, con un costo de intento de $7.0$; descansar devuelve $2.5$ puntos de energía. Para reproducirse se necesita edad $\geq 5$, energía $\geq 30.0$ (con costo de $15.0$) y coincidir exactamente en celda con una pareja elegible. El episodio termina cuando muere el individuo controlado o cuando se llega al horizonte de $50$ pasos.
+\end{itemize}
+
+\paragraph{Decisiones de diseño.} Fijamos $\gamma = 0.99$ porque, con un horizonte de $50$ pasos, el factor $\gamma^{50} \approx 0.60$ conserva buena parte del peso de las consecuencias tardías. Eso importa aquí, ya que comer, cazar o reproducirse ahora condiciona la supervivencia varios pasos después, y un valor mucho menor volvería al agente miope frente al hambre. En cuanto a la observación, decidimos no darle conocimiento global del mapa ni el estado interno de otros individuos: el agente solo percibe lo que cae dentro de $R=5$, lo que nos mantiene en el régimen de observabilidad parcial que motiva el trabajo.
+
+\subsection{Función de Recompensa}
+
+Queríamos incentivar la supervivencia sin premiar la inactividad permanente, así que implementamos una recompensa con \textit{reward shaping} en la que el cambio de energía se normaliza por la mayor ganancia trófica disponible ($E_{\text{scale}} = \max(E_{\text{food}}, E_{\text{hunt}}, 1) = 15.0$):
+\begin{equation}
+\begin{split}
+r_t ={}& \frac{E_t - E_{t-1}}{E_{\text{scale}}} + 0.05\,\mathbb{1}_{\mathrm{vivo}} - 10.0\,\mathbb{1}_{\mathrm{muerte}} \\
+&+ 3.0\,\Delta\mathrm{cacer\acute{i}as} + 2.0\,\Delta\mathrm{nacimientos} + 5.0\,\mathbb{1}_{\mathrm{cr\acute{i}a\ propia}} \\
+&+ 0.15\,\mathbb{1}_{\mathrm{descanso},\,E_{t-1}<18} - 0.30\,\mathbb{1}_{\mathrm{descanso},\,E_{t-1}\geq 18}.
+\end{split}
+\label{eq:reward}
+\end{equation}
+El umbral energético de descanso ($18.0$) hace que reposar sea penalizado cuando el individuo ya tiene reservas suficientes, y con ello se busca reducir el riesgo de \textit{reward misspecification} que la literatura ya había identificado \cite{Paper1}.
+
+\subsection{Arquitectura Neuronal, Entrenamiento y Supervisión}
+
+Cada especie comparte una red neuronal multicapa (\texttt{NeuralNetwork}) con arquitectura $20 \rightarrow 32 \rightarrow 32 \rightarrow 6$, activaciones ReLU en las capas ocultas y salida lineal, que se convierte en probabilidades con un \textit{softmax} enmascarado sobre las 5 acciones válidas. Para entrenar usamos el gradiente de política REINFORCE con retornos descontados $G_t = \sum_{k=0}^{T-t} \gamma^k r_{t+k}$ ($\gamma = 0.99$) y la pérdida $\mathcal{L}_t = -G_t \log \pi_\theta(a_t \mid s_t)$. En el entrenamiento las acciones se muestrean de forma categórica y estocástica a partir de $\pi_\theta$; en la evaluación se apaga la exploración y se elige la acción válida con mayor logit.
+
+Escogimos REINFORCE por tres motivos. El espacio de acciones es pequeño y discreto, lo que encaja de forma natural con una política \textit{softmax}. Además, es el método de gradiente de política más simple, y por eso el más fácil de implementar y auditar en Python puro, sin librerías de aprendizaje. Por último, sirve como punto de partida interpretable antes de pasar a métodos de menor varianza. Su costo, que discutimos más adelante, es la alta varianza de los retornos Monte Carlo cuando no hay línea base.
+
+Respecto al balance exploración–explotación, en el entrenamiento la exploración proviene del muestreo categórico sobre la distribución \textit{softmax}, que se vuelve más determinista a medida que la política mejora; en la evaluación se fija en $0.00$ (selección por $\arg\max$). Como el nivel de exploración no se varió como factor experimental, no aislamos su efecto, y lo dejamos como limitación.
+
+Además, la arquitectura admite supervisores colectivos (\texttt{RuleBasedSupervisor}) que vigilan la población viva de cada especie. Cuando esta cae por debajo del mínimo configurado ($10$ herbívoros o $5$ carnívoros), o cuando baja la energía media, emiten directivas jerárquicas (\texttt{SEARCH\_FOOD}, \texttt{HUNT}, \texttt{GROUP} o \texttt{SURVIVE}).
+
+\subsection{Protocolo Experimental y Métricas}
+
+En el experimento principal comparamos tres políticas: (1) \textbf{Aleatoria} (\texttt{RandomPolicy}), que muestrea de manera uniforme entre las acciones válidas; (2) \textbf{Heurística} (\texttt{RuleBasedPolicy}), con reglas de huida a distancia $\leq 2$, consumo o caza dentro de la celda y descanso por debajo del umbral de $18.0$; y (3) \textbf{REINFORCE} ($\alpha = 0.01$, $\gamma = 0.99$). Corrimos $5$ semillas independientes ($1\text{--}5$). En cada una se entrenó durante $10$ épocas de $50$ episodios por especie ($500$ episodios por especie y semilla, con horizonte de $50$ pasos), y luego cada política se evaluó en $10$ episodios independientes por semilla.
+
+Como módulo adicional, repartido entre los tres integrantes del equipo, hicimos un análisis de sensibilidad de la tasa de aprendizaje $\alpha \in \{0.005, 0.010, 0.020\}$ con las semillas $1\text{--}3$ y el mismo presupuesto de episodios. El desempeño se mide con cuatro métricas que se promedian primero por semilla y se reportan como media $\pm$ desviación estándar entre semillas:
+\begin{itemize}
+    \item \textbf{Recompensa:} suma acumulada de $r_t$ que obtiene el individuo controlado durante el episodio.
+    \item \textbf{Éxito:} proporción de la población que sobrevive al cierre del episodio de evaluación ($N_{\text{final}} / N_{\text{inicial}}$).
+    \item \textbf{Longitud:} pasos transcurridos hasta que muere el individuo controlado o se alcanza el límite de $50$.
+    \item \textbf{Fitness ecológico:} un índice compuesto y auditable, definido como:
+    \begin{equation}
+    F = 0.40\,S + 0.25\,\bar{E}_{\text{norm}} + 0.20\,P_{\text{est}} + 0.10\,B_{\text{norm}} + 0.05\,H_{\text{norm}},
+    \end{equation}
+    donde $S$ es la supervivencia relativa, $\bar{E}_{\text{norm}}$ la energía media normalizada, $P_{\text{est}}$ la estabilidad poblacional, y $B_{\text{norm}}$ y $H_{\text{norm}}$ los nacimientos y cacerías normalizados.
+\end{itemize}
+
+% ---------------------------------------------------------
+% 7. EXPERIMENTOS Y RESULTADOS
+% ---------------------------------------------------------
+
+\section{Experimentos y Resultados}
+
+\subsection{Comparación Principal entre Políticas}
+
+La Tabla~\ref{tab:resultados-principales} reúne los resultados del protocolo principal sobre cinco semillas (50 episodios de evaluación por política). Ejecutar todo el protocolo tomó $259.16\text{ s}$ en un procesador AMD Ryzen 5 5500 con Python 3.13.2.
+
+\begin{table*}[t]
+\centering
+\caption{Resultados principales de evaluación: media $\pm$ desviación estándar entre cinco semillas ($1\text{--}5$)}
+\label{tab:resultados-principales}
+\begin{tabular}{lrrrr}
+\toprule
+\textbf{Política} & \textbf{Fitness} & \textbf{Recompensa} & \textbf{Éxito} & \textbf{Longitud} \\
+\midrule
+Aleatoria & $0.6240 \pm 0.0132$ & $62.0809 \pm 6.3357$ & $0.7463 \pm 0.0283$ & $28.16 \pm 3.19$ \\
+Heurística & $0.5050 \pm 0.0096$ & $74.2433 \pm 3.6357$ & $0.5863 \pm 0.0181$ & $10.24 \pm 0.43$ \\
+REINFORCE & $0.5105 \pm 0.0629$ & $0.5376 \pm 3.2893$ & $0.6971 \pm 0.1189$ & $32.92 \pm 14.19$ \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+Los tres enfoques se comportan de manera distinta, y conviene verlos por separado:
+\begin{itemize}
+    \item \textbf{Supervivencia y longitud de episodio:} REINFORCE logra la mayor longitud media de episodio ($32.92 \pm 14.19$ pasos) y supera con claridad a la heurística en tasa de éxito ($0.6971$ frente a $0.5863$); en fitness ecológico la ventaja es más ajustada ($0.5105$ frente a $0.5050$). Eso sí, la dispersión entre semillas es considerable ($\pm 14.19$ en longitud y $\pm 0.1189$ en éxito). Lo atribuimos a la alta varianza que tienen los estimadores Monte Carlo de gradiente de política cuando no se usa una línea base (\textit{baseline}).
+    \item \textbf{Recompensa bruta frente a supervivencia:} La heurística consigue la mayor recompensa acumulada ($74.2433 \pm 3.6357$), pero sus episodios son muy cortos ($10.24 \pm 0.43$ pasos) y tiene la menor tasa de éxito ($0.5863$). La razón es que sus reglas reactivas priorizan comer en cuanto coinciden en celda con el alimento, pero no tienen exploración dirigida cuando no hay recursos a la mano, y el agente se queda sin energía muy pronto.
+    \item \textbf{Desempeño de la política aleatoria:} El muestreo uniforme obtiene el mayor fitness ($0.6240 \pm 0.0132$) y el mayor éxito ($0.7463 \pm 0.0283$) dentro del horizonte de $50$ pasos. Al repartir casi por igual entre desplazarse, consumir y descansar, evita tanto el agotamiento por moverse sin pausa como la inactividad prolongada, y por eso resulta una referencia exigente cuando los episodios son cortos.
+\end{itemize}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{Ecosistema/experiments/stage2/training_curves.png}
+\caption{Curvas de entrenamiento de REINFORCE a lo largo de 500 episodios por especie (media $\pm$ desviación estándar entre cinco semillas).}
+\label{fig:curvas-entrenamiento}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{Ecosistema/experiments/stage2/evaluation_comparison.png}
+\caption{Comparación de recompensa, éxito y longitud de episodio entre políticas aleatoria, heurística y REINFORCE.}
+\label{fig:comparacion-politicas}
+\end{figure}
+
+Si lo ponemos junto a lo que reporta la literatura, Barton et al. \cite{Paper15} informan una recompensa media de captura de $13.70$ frente a $1.85$ de las políticas fijas, y Xu y Dang \cite{Paper16} llegan a $99.9\%$ de éxito en persecución 2D. Estas cifras no se pueden equiparar directamente con nuestro éxito de $0.6971 \pm 0.1189$, porque cambian la formulación del entorno, el horizonte temporal y el hecho de que nuestro simulador combina metabolismo, depredación y reproducción a la vez. Aun así, sí muestran que hay margen de mejora con algoritmos actor-crítico, que tienen menor varianza. El marco homeostático de Pihlakas \cite{Paper14}, por su parte, apoya la idea de que se necesitan penalizaciones no lineales para impedir extinciones por consumo desregulado.
+
+\subsection{Análisis de Sensibilidad de la Tasa de Aprendizaje}
+
+La Tabla~\ref{tab:sensibilidad} muestra cómo cambian los resultados al variar la tasa de aprendizaje $\alpha$ en el módulo adicional, con tres semillas ($1\text{--}3$).
+
+\begin{table}[t]
+\centering
+\caption{Sensibilidad a la tasa de aprendizaje $\alpha$: media $\pm$ desviación estándar entre tres semillas ($1\text{--}3$)}
+\label{tab:sensibilidad}
+\scriptsize
+\begin{tabular}{crrrr}
+\toprule
+$\boldsymbol{\alpha}$ & \textbf{Fitness} & \textbf{Recompensa} & \textbf{Éxito} & \textbf{Longitud} \\
+\midrule
+$0.005$ & $0.5184 \pm 0.0882$ & $-1.5560 \pm 3.4705$ & $0.7133 \pm 0.1514$ & $38.37 \pm 2.76$ \\
+$0.010$ & $0.4766 \pm 0.0599$ & $-1.4470 \pm 2.4047$ & $0.6343 \pm 0.1160$ & $26.73 \pm 16.08$ \\
+$0.020$ & $0.4766 \pm 0.0599$ & $-1.4470 \pm 2.4047$ & $0.6343 \pm 0.1160$ & $26.73 \pm 16.08$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Con la tasa más moderada ($\alpha = 0.005$) se obtienen el mayor fitness ($0.5184$), la mayor tasa de éxito ($0.7133$) y una longitud de episodio bastante más estable ($38.37 \pm 2.76$ pasos, frente a $\pm 16.08$ con las tasas mayores). Algo que llama la atención es que $\alpha = 0.010$ y $\alpha = 0.020$ dan métricas de evaluación idénticas en cada semilla, aunque los pesos guardados en sus \textit{checkpoints} son distintos. La explicación está en que la evaluación es determinista y usa $\arg\max$ sobre los logits válidos: con actualizaciones de gradiente más agresivas cambia la magnitud de los logits, pero no el orden relativo de la acción dominante en los estados que se visitan.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{Ecosistema/experiments/sensitivity/sensitivity_comparison.png}
+\caption{Sensibilidad del fitness, recompensa, éxito y longitud de episodio respecto a la tasa de aprendizaje $\alpha$.}
+\label{fig:sensibilidad}
+\end{figure}
+
+\subsection{Análisis Cualitativo y Comportamiento Observado}
+
+Al revisar las trayectorias y la telemetría de la simulación vemos que los herbívoros entrenados alternan desplazamiento y consumo, y que usan \texttt{REST} sobre todo cuando tienen poca energía; la penalización de $-0.30$ aplicada cuando $E_{t-1} \geq 18.0$ les quita las ganas de descansar sin necesidad. En los carnívoros, que \texttt{HUNT} funcione depende de coincidir exactamente en la misma celda que la presa, y eso reduce la frecuencia de capturas en un horizonte de $50$ pasos. Con la reproducción pasa algo parecido: dos individuos con edad $\geq 5$ y energía $\geq 30.0$ tienen que encontrarse en la misma celda, de modo que los nacimientos son poco frecuentes si el supervisor no activa el objetivo colectivo \texttt{GROUP}.
+
+\subsection{Capa de Sistema: Interfaz de Monitoreo y Supervisión}
+
+Para que la política aprendida fuera utilizable y observable construimos, encima del simulador, una interfaz de operación y monitoreo (Fig.~\ref{fig:interfaz}). La interfaz ejecuta las políticas individuales (en el ejemplo, \texttt{NeuralPolicy} entrenada con REINFORCE para herbívoros y carnívoros) junto con los supervisores colectivos, y permite pausar, avanzar paso a paso, cambiar la velocidad, filtrar por especie y exportar la telemetría. Cada decisión queda registrada con el paso, el identificador del individuo, la especie, la acción y la energía. El panel lateral muestra en tiempo real la población por arquetipo, la recompensa promedio acumulada, el número de individuos en estado crítico, los alimentos consumidos y las cacerías, las reproducciones y la distancia recorrida. El panel de supervisores indica la directiva activa de cada especie (en la captura, \texttt{AUTONOMO} para herbívoros y \texttt{HUNT} para carnívoros), de modo que la arquitectura jerárquica descrita en la metodología se puede observar mientras corre la simulación.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.72\textwidth]{Ecosistema/experiments/system/interfaz_monitoreo.png}
+\caption{Interfaz de operación y monitoreo del simulador (ejecución ilustrativa de 100 pasos). Arriba a la izquierda, el mapa con los hábitats asociados a cada arquetipo; a la derecha, los supervisores colectivos y las políticas individuales activas; abajo, la evolución poblacional por especie y la telemetría con el registro de decisiones recientes.}
+\label{fig:interfaz}
+\end{figure*}
+
+Cuando la política toma una decisión claramente subóptima, la capa actual responde a nivel poblacional: los supervisores emiten directivas si la población de una especie cae por debajo del mínimo configurado o si baja la energía media, y la interfaz marca los individuos en estado crítico para inspeccionarlos. Como los supervisores operan a nivel poblacional, las decisiones individuales se pueden revisar a posteriori en el registro de telemetría, y ampliar la supervisión a ese nivel queda como trabajo futuro.
+
+% ---------------------------------------------------------
+% DISCUSIÓN Y ÉTICA
+% ---------------------------------------------------------
+
+\section{Discusión}
+
+Ninguna de las tres políticas domina en todas las métricas. La aleatoria logra el mayor fitness y éxito, la heurística la mayor recompensa acumulada y REINFORCE los episodios más largos, pero con la mayor dispersión entre semillas. Por eso la mejora de REINFORCE solo es clara frente a la heurística en tasa de éxito, y no frente a la política aleatoria.
+
+Más interesante que el orden de las políticas es la discrepancia entre recompensa y supervivencia. La heurística obtiene la mayor recompensa ($74.2433$) con los episodios más cortos ($10.24$ pasos) y el menor éxito, mientras que REINFORCE sobrevive más tiempo con una recompensa acumulada cercana a cero ($0.5376$). La magnitud de la recompensa no es, entonces, un buen sustituto de la intención ecológica: una política puede acumular recompensa rápido (por ejemplo, con ganancias energéticas inmediatas) y aun así morir pronto. Una posible explicación de por qué REINFORCE acumula tan poca recompensa es que su política dedica muchos pasos a acciones de recompensa baja o penalizada; no verificamos esta hipótesis en el presente trabajo.
+
+La dispersión entre semillas ($\pm 14.19$ pasos en longitud) y el comportamiento de la tasa $\alpha = 0.005$, más estable en longitud, son coherentes con la varianza esperable de un estimador Monte Carlo sin línea base. Con solo tres semillas por configuración esa conclusión es tentativa. Tampoco aislamos el efecto de la función de recompensa mediante una ablación, de modo que no podemos atribuir con certeza la ausencia de políticas inactivas a la normalización energética o a la penalización asimétrica del descanso.
+
+Una limitación adicional es que las políticas se evaluaron solo en las condiciones de entrenamiento (semillas $1\text{--}5$ y horizonte de $50$ pasos). No medimos su degradación ante estados iniciales nuevos, episodios más largos o un entorno perturbado, así que los resultados reportados valen para esas condiciones y no deben extrapolarse a otras.
+
+\section{Ética, Seguridad y Límites}
+
+\paragraph{Especificación defectuosa del objetivo.} El riesgo característico del aprendizaje por refuerzo no es el sesgo de los datos sino que el agente maximice la recompensa declarada violando la intención de quien la diseñó. Nuestra recompensa premia las cacerías ($+3.0$), los nacimientos ($+2.0$), la cría propia ($+5.0$) y cada paso vivo ($+0.05$). Esos incentivos podrían llevar a un carnívoro a maximizar cacerías hasta agotar a sus presas, a priorizar la reproducción a costa de su energía, o a acumular bonos por permanecer vivo sin aportar a la población. El fitness ecológico tampoco está libre de sesgo, ya que sus pesos ($0.40$, $0.25$, $0.20$, $0.10$, $0.05$) los fijamos nosotros. Nuestros resultados muestran un caso de esta tensión, pues la política con mayor recompensa es la de menor éxito.
+
+\paragraph{Consecuencias de un despliegue real.} El simulador es una abstracción: los cinco arquetipos se tomaron de forma conceptual de conjuntos de datos aviares y no están calibrados con datos de campo. Usar esta política para decidir intervenciones reales, como manejo de poblaciones o conservación, podría producir decisiones erróneas, y sus resultados no deben leerse como predicciones sobre especies reales.
+
+\paragraph{Salvaguardas propuestas.} Incluiríamos al menos las siguientes: (i) usar la política solo como herramienta exploratoria, con una persona revisando cada decisión; (ii) evaluar con varias métricas y no únicamente con la recompensa; (iii) mantener los supervisores colectivos y el enmascaramiento de acciones por especie; (iv) validar fuera de las condiciones de entrenamiento antes de confiar en la política; (v) conservar la telemetría para auditar decisiones; y (vi) realizar una ablación de la función de recompensa para detectar conductas no deseadas.
+
+% ---------------------------------------------------------
+% 8. CONCLUSIONES Y TRABAJO FUTURO
+% ---------------------------------------------------------
+
+\section{Conclusiones y Trabajo Futuro}
+
+En este trabajo reunimos una revisión de 23 estudios sobre aprendizaje por refuerzo en ecología computacional con la implementación y evaluación de un simulador 2D multiagente, al que además le construimos una capa de monitoreo y supervisión. Sobre \textbf{PI1}, los resultados indican que la combinación de heterogeneidad metabólica (arquetipos aviares), observabilidad parcial y recompensas estructuradas permite que los agentes entrenados con REINFORCE vivan más tiempo en promedio ($32.92$ pasos) y superen a una heurística fija en tasa de éxito ($0.6971$ frente a $0.5863$). Sin embargo, no superan a la política aleatoria en fitness ni en éxito y la dispersión entre semillas es alta, así que no podemos afirmar que hayan aprendido una estrategia claramente superior. Sobre \textbf{PI2}, la normalización del cambio energético y la penalización asimétrica del descanso son consistentes con la ausencia de colapso hacia políticas inactivas, aunque sin una ablación de la recompensa no podemos atribuirlo solo a esos componentes. La discrepancia entre recompensa acumulada y supervivencia que observamos entre las tres políticas ilustra además el riesgo de \textit{reward misspecification} y muestra los límites de los métodos de gradiente de política puros, sin reducción de varianza.
+
+Como trabajo futuro proponemos cuatro líneas: (1) reemplazar REINFORCE por esquemas Actor-Crítico (A2C o PPO) con normalización de la ventaja, para reducir la dispersión entre semillas; (2) agregar memoria recurrente (GRU/LSTM) que ayude a manejar la observabilidad parcial al buscar presas y parejas; (3) entrenar los supervisores colectivos con aprendizaje jerárquico, de modo que aprendan a emitir objetivos poblacionales de forma dinámica; y (4) validar la política fuera de las condiciones de entrenamiento, realizar una ablación de la función de recompensa y ampliar la capa de supervisión a las decisiones individuales.
+
+% ---------------------------------------------------------
+% REFERENCIAS
+% ---------------------------------------------------------
+
+\section*{Declaración de Uso de Herramientas de IA}
+
+Durante el desarrollo de este trabajo se utilizó asistencia de inteligencia artificial como herramienta de apoyo metodológico y técnico. Específicamente, su uso se centró en discutir la arquitectura general del sistema, aclarar conceptos teóricos vinculados al aprendizaje por refuerzo, estructurar el flujo de datos, sugerir casos de prueba, refinar los comentarios del código y asistir en la redacción de la documentación técnica y experimental.
+
+Todas las decisiones críticas sobre el modelado ecológico, la formulación del proceso de decisión de Markov (MDP), el diseño de espacios de acción y recompensa, la selección de hiperparámetros, el protocolo experimental y el análisis de los resultados fueron tomadas exclusivamente por los autores. De igual modo, el equipo de investigación realizó de forma íntegra la programación, validación, ejecución de pruebas y verificación de cada componente del estudio.
+
+\begin{thebibliography}{99}
+
+\bibitem{Paper1}
+S. Sokoloski \textit{et al.}, ``A computational approach to visual ecology with deep reinforcement learning,'' \textit{arXiv}, 2024. [Online]. Disponible: \url{https://arxiv.org/abs/2402.05266}
+
+\bibitem{Paper2}
+C. Strannegård \textit{et al.}, ``Agent-based ecosystem modeling with deep reinforcement learning,'' \textit{ScienceDirect}, 2026. [Online]. Disponible: \url{https://www.sciencedirect.com/science/article/pii/S1574954126002256}
+
+\bibitem{Paper3}
+M. Lapeyrolerie \textit{et al.}, ``Deep reinforcement learning for conservation decisions,'' \textit{British Ecological Society}, 2022. [Online]. Disponible: \url{https://besjournals.onlinelibrary.wiley.com/doi/epdf/10.1111/2041-210X.13954}
+
+\bibitem{Paper4}
+Y. Fonseca \textit{et al.}, ``World Models Unlock Optimal Foraging Strategies in Reinforcement Learning Agents,'' \textit{arXiv}, 2025. [Online]. Disponible: \url{https://arxiv.org/abs/2512.12548}
+
+\bibitem{Paper5}
+J. Brea \textit{et al.}, ``Computational models of episodic-like memory in food-caching birds,'' \textit{Nature Communications}, 2023. [Online]. Disponible: \url{https://www.nature.com/articles/s41467-023-38570-x}
+
+\bibitem{Paper6}
+S. Coleman \textit{et al.}, ``A neural network model of foraging decisions made under predation risk,'' \textit{Springer Nature Link}, 2005. [Online]. Disponible: \url{https://link.springer.com/article/10.3758/CABN.5.4.434}
+
+\bibitem{Paper7}
+R. Urbaniak \textit{et al.}, ``Linking cognitive strategy, neural mechanism, and movement statistics in group foraging behaviors,'' \textit{Scientific Reports}, 2024. [Online]. Disponible: \url{https://www.nature.com/articles/s41598-024-71931-0}
+
+\bibitem{Paper8}
+A. Zia \textit{et al.}, ``A review on vision-centric coarse to fine-grained animal action recognition,'' \textit{Springer Nature Link}, 2026. [Online]. Disponible: \url{https://link.springer.com/article/10.1007/s10462-026-11526-5}
+
+\bibitem{Survey1}
+D. DeAngelis \& S. Diaz, ``Decision-Making in Agent-Based Modeling: A Current Review and Future Prospectus,'' \textit{Frontiers in Ecology and Evolution}, 2019. [Online]. Disponible: \url{https://www.frontiersin.org/journals/ecology-and-evolution/articles/10.3389/fevo.2018.00237/full}
+
+\bibitem{Paper9}
+G. Zheng \textit{et al.}, ``A brief review of evolutionary game dynamics in the reinforcement learning paradigm,'' \textit{arXiv}, 2026. [Online]. Disponible: \url{https://arxiv.org/abs/2602.04150}
+
+\bibitem{Paper10}
+J. Willoughby \textit{et al.}, ``Using AI enhanced agent-based models to support management of wild populations,'' \textit{Springer Nature Link}, 2025. [Online]. Disponible: \url{https://link.springer.com/article/10.1007/s10980-025-02149-2}
+
+\bibitem{Paper11}
+A. Caftory \textit{et al.}, ``Why Study Emergent Behavior When You Can Regulate It? Aligning Multi-Agent Systems with Reward Prediction,'' \textit{arXiv}, 2026. [Online]. Disponible: \url{https://arxiv.org/pdf/2608.07280v1}
+
+\bibitem{Paper12}
+A. Yamaguchi, ``Emergent Coordination and Phase Structure in Independent Multi-Agent Reinforcement Learning,'' \textit{arXiv}, 2025. [Online]. Disponible: \url{https://arxiv.org/pdf/2511.23315v1}
+
+\bibitem{Paper13}
+Z. Kilpatrick \textit{et al.}, ``Resource depletion accelerates rate learning but not composition learning in patch foraging,'' \textit{arXiv}, 2026. [Online]. Disponible: \url{https://arxiv.org/html/2607.29476v1}
+
+\bibitem{Paper14}
+R. Pihlakas \textit{et al.}, ``From homeostasis to resource sharing: Biologically and economically aligned multi-objective multi-agent gridworld-based AI safety benchmarks,'' \textit{arXiv}, 2025. [Online]. Disponible: \url{https://arxiv.org/html/2410.00081v5}
+
+\bibitem{Survey2}
+M. Zerrouk \textit{et al.}, ``Machine and Deep Learning for Wetland Mapping and Bird-Habitat Monitoring: A Systematic Review of Remote-Sensing Applications,'' \textit{MDPI}, 2025. [Online]. Disponible: \url{https://www.mdpi.com/2072-4292/17/21/3605}
+
+\bibitem{Paper15}
+S. Barton \textit{et al.}, ``Measuring collaborative emergent behavior in multiagent reinforcement learning,'' \textit{arXiv}, 2018. [Online]. Disponible: \url{https://arxiv.org/pdf/1807.08663}
+
+\bibitem{Paper16}
+S. Xu and Z. Dang, ``Emergent Behaviors in Multiagent Pursuit-Evasion Games Within a Bounded 2D Grid World,'' \textit{National Library of Medicine - PMC Biomedical Research}, 2025. [Online]. Disponible: \url{https://pmc.ncbi.nlm.nih.gov/articles/PMC12340135/}
+
+\bibitem{Paper17}
+M. Brambati \textit{et al.}, ``Learning to Flock in Open Space by Avoiding Collisions and Staying Together,'' \textit{arXiv}, 2026. [Online]. Disponible: \url{https://arxiv.org/pdf/2506.15587}
+
+\bibitem{Paper18}
+C. Hahn \textit{et al.}, ``Foraging Swarms Using Multi-Agent Reinforcement Learning,'' \textit{MIT Press Direct}, 2020. [Online]. Disponible: \url{https://direct.mit.edu/isal/article/doi/10.1162/isal_a_00267/98496}
+
+\bibitem{Paper19}
+M. Kölle \textit{et al.}, ``Aquarium: A Comprehensive Framework for Exploring Predator-Prey Dynamics through Multi-Agent Reinforcement Learning Algorithms,'' \textit{arXiv}, 2024. [Online]. Disponible: \url{https://arxiv.org/abs/2401.07056}
+
+\bibitem{Paper20}
+A. López-Incera \textit{et al.}, ``Development of Swarm Behavior in Artificial Learning Agents That Adapt to Different Foraging Environment,'' \textit{National Library of Medicine - PMC Biomedical Research}, 2020. [Online]. Disponible: \url{https://www.ncbi.nlm.nih.gov/pmc/articles/PMC7748156/}
+
+\bibitem{Survey3}
+S. Gronauer \& K. Diepold, ``Multi-Agent Deep Reinforcement Learning: A Survey,'' \textit{Springer Nature Link - Artificial Intelligence Review}, 2021. [Online]. Disponible: \url{https://link.springer.com/article/10.1007/s10462-021-09996-w}
+
+\end{thebibliography}
+
+\end{document}
